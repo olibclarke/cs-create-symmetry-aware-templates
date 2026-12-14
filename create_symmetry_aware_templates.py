@@ -118,7 +118,7 @@ def projection_frame(view_xyz):
         raise ValueError("A viewing direction must have a finite, nonzero length")
     beam = beam / norm
 
-    # A common image Y axis keeps the XZ tilt sweep continuous in-plane.
+    # Use the projected map Y axis to fix the in-plane orientation.
     reference = np.array([0.0, 1.0, 0.0] if abs(beam[1]) < 0.9 else [-1.0, 0.0, 0.0])
     image_y = reference - np.dot(reference, beam) * beam
     image_y /= np.linalg.norm(image_y)
@@ -265,10 +265,9 @@ def parse_args(argv=None):
                              "required with --map")
     parser.add_argument("--num-templates", type=positive_int, default=20, metavar="N",
                         help="Number of unique views (default: 20)")
-    parser.add_argument("--sampling", choices=("auto", "quotient", "tilt"), default="auto",
-                        help="auto chooses between a tilt sweep and full orientation coverage (default); "
-                             "quotient spreads views across the unique directions; "
-                             "tilt sweeps from side-on to end-on along one meridian for Dn")
+    # Retain the two ASU options accepted by earlier copies of the script.
+    parser.add_argument("--sampling", choices=("auto", "quotient"),
+                        default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     parser.add_argument("--lowpass", type=resolution, default=20.0, metavar="Å",
                         help="Gaussian half-amplitude resolution in Å (default: 20; 0 disables)")
     parser.add_argument("--output-size", type=positive_int, metavar="PX",
@@ -315,33 +314,12 @@ def message(line, job=None):
         job.log(line)
 
 
-def make_views(args, rotations):
-    dihedral = re.fullmatch(r"D([1-9][0-9]*)", args.symmetry)
-    if args.sampling == "tilt" and dihedral is None:
-        raise ValueError("--sampling tilt requires a dihedral symmetry such as D39.")
-    count = args.num_templates
-    # The positive hemisphere has a 90° tilt range and a 360°/n azimuth
-    # interval. Even at the equator the nearest meridian copy is at most
-    # 180°/n away. Use one meridian when tilt spacing is at least that wide.
-    use_tilt = args.sampling == "tilt" or (
-        args.sampling == "auto" and dihedral is not None and count > 1
-        and int(dihedral[1]) > 2 and count - 1 <= int(dihedral[1]) / 2
-    )
-    if use_tilt:
-        tilt = np.radians(np.linspace(0.0, 90.0, count))
-        directions = np.column_stack((np.cos(tilt), np.zeros(count), np.sin(tilt)))
-        if count > 1:
-            directions[-1] = (0.0, 0.0, 1.0)
-        return "tilt", directions
-    return "quotient", sample_view_directions(count, rotations)
-
-
 def select_views(args):
     rotations = symmetry_rotations(args.symmetry)
-    sampling, views = make_views(args, rotations)
-    message(f"Selected {len(views)} views with {args.symmetry} symmetry "
-            f"({len(rotations)} rotations, {sampling} sampling).")
-    return sampling, views
+    views = sample_view_directions(args.num_templates, rotations)
+    message(f"Selected {len(views)} views over the {args.symmetry} asymmetric unit "
+            f"using {len(rotations)} symmetry rotations.")
+    return views
 
 
 def load_map(path, expected_pixel_size=None):
@@ -537,7 +515,7 @@ def map_file(project, source, remote, local, staging):
     return target
 
 
-def write_views(path, directions, symmetry, sampling):
+def write_views(path, directions, symmetry):
     with path.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
         writer.writerow(("index", "view_x", "view_y", "view_z", "polar_deg", "azimuth_deg", "symmetry", "sampling"))
@@ -545,10 +523,10 @@ def write_views(path, directions, symmetry, sampling):
             polar = math.degrees(math.acos(min(1.0, max(-1.0, z))))
             azimuth = math.degrees(math.atan2(y, x)) % 360.0
             writer.writerow((index, f"{x:.12g}", f"{y:.12g}", f"{z:.12g}", f"{polar:.6f}",
-                             f"{azimuth:.6f}", symmetry, sampling))
+                             f"{azimuth:.6f}", symmetry, "quotient"))
 
 
-def generate_stack(source, expected_pixel_size, stack, table, directions, sampling, args, job=None):
+def generate_stack(source, expected_pixel_size, stack, table, directions, args, job=None):
     import mrcfile
 
     message(f"Reading {source.name}.", job)
@@ -593,7 +571,7 @@ def generate_stack(source, expected_pixel_size, stack, table, directions, sampli
         mrc.header.dmax = maximum
         mrc.header.dmean = mean
         mrc.header.rms = math.sqrt(max(0.0, squared_sum / mrc.data.size - mean * mean))
-    write_views(table, directions, args.symmetry, sampling)
+    write_views(table, directions, args.symmetry)
     return box, pixel_size
 
 
@@ -652,7 +630,7 @@ def template_output(output, path, count, box, pixel_size):
         output[name] = values
 
 
-def run_local(args, views, sampling):
+def run_local(args, views):
     source = args.map.expanduser().resolve(strict=True)
     output = args.output.expanduser().absolute()
     table = output.with_name(f"{output.stem}_views.tsv")
@@ -663,7 +641,7 @@ def run_local(args, views, sampling):
     with TemporaryDirectory(prefix=".templates-", dir=output.parent) as directory:
         staging = Path(directory)
         staged_stack, staged_table = staging / output.name, staging / table.name
-        generate_stack(source, None, staged_stack, staged_table, views, sampling, args)
+        generate_stack(source, None, staged_stack, staged_table, views, args)
         # Link completed files on the same filesystem without overwriting a
         # competing process's output.
         os.link(staged_stack, output)
@@ -688,7 +666,7 @@ def run_cryosparc(args):
         args.symmetry, field = infer_symmetry(source_job)
         symmetry_origin = f"{source_job.uid} {field}"
         message(f"Inferred {args.symmetry} from {symmetry_origin}.")
-    sampling, views = select_views(args)
+    views = select_views(args)
     if args.dry_run:
         return
     if importlib.util.find_spec("matplotlib") is None:
@@ -708,10 +686,11 @@ def run_cryosparc(args):
         stack = staging / "templates.mrcs"
         table = staging / "template_views.tsv"
         job.log(f"Reference map {args.project}/{source.job_uid}:{source.group}. "
-                f"Sampling {len(views)} views with {args.symmetry} symmetry ({sampling}, from {symmetry_origin}).")
+                f"Sampling {len(views)} views over the {args.symmetry} asymmetric unit "
+                f"(symmetry from {symmetry_origin}).")
         source_path = map_file(project, source, remote, local, staging)
         box, pixel_size = generate_stack(
-            source_path, source.pixel_size, stack, table, views, sampling, args, job)
+            source_path, source.pixel_size, stack, table, views, args, job)
         for staged in (stack, table):
             if mounted_job:
                 target = job_root / staged.name
@@ -732,11 +711,11 @@ def main(argv=None):
     if not args.dry_run and importlib.util.find_spec("mrcfile") is None:
         raise RuntimeError("Install mrcfile with python -m pip install mrcfile.")
     if args.map is not None:
-        sampling, views = select_views(args)
+        views = select_views(args)
         if args.dry_run:
             message(f"Reference map {args.map.expanduser().resolve(strict=True)}.")
         else:
-            run_local(args, views, sampling)
+            run_local(args, views)
     else:
         run_cryosparc(args)
 

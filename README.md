@@ -12,11 +12,11 @@ python create_symmetry_aware_templates.py P1 W1 J42:volume \
   --num-templates 24 --output-size 256
 ```
 
-The script reads the point group from supported refinement and reconstruction jobs. Pass `--symmetry C4` to override it or supply missing metadata. The map must be centered with its symmetry axes in the CryoSPARC convention. `--dry-run` reports the selected group and sampling mode.
+The script reads the point group from supported refinement and reconstruction jobs. Pass `--symmetry C4` to override it or supply missing metadata. The map must be centered with its symmetry axes in the CryoSPARC convention. `--dry-run` reports the selected group and view count.
 
 The External job publishes a `templates` output for Template Picker and records all projections in the job log. `template_views.tsv` records the viewing direction of each stack row. For cubic maps, `--output-size` resamples the pixel grid while preserving the field of view. `--lowpass` gives the Gaussian half-amplitude resolution in Å and defaults to 20 Å.
 
-By default, the sampler spreads views through the symmetry-unique directions. For high-order Dn maps, it uses a single side-to-end tilt series when the azimuth range is small relative to the requested tilt spacing. Choose `--sampling quotient` to sample across the full symmetry-unique region.
+The same sampler spreads views across the asymmetric unit for every point group. It chooses each new direction to fill the largest remaining angular gap, measuring distance to all symmetry copies of the views already selected.
 
 ## Run on a local map
 
@@ -32,12 +32,12 @@ Each comparison uses the same reconstruction and template count. Native Create T
 
 | Example | Templates per stack | Pairs with NCC ≥ 0.98, native → symmetry-aware | Highest NCC, native → symmetry-aware |
 | --- | ---: | ---: | ---: |
-| D39 vault | 20 | 13 → 4 | 1.000 → 0.990 |
+| D39 vault | 20 | 13 → 10 | 1.000 → 0.998 |
 | C4 RyR | 24 | 6 → 1 | 0.988 → 0.984 |
 
 ### D39 vault
 
-The native stack repeats the end-on view at positions 1 and 20. All ten reverse-order pairs, from 1/20 to 10/11, reach NCC ≥ 0.995. The symmetry-aware stack starts with one side-on view and tilts end over end in 4.74° steps to a single end-on view.
+The native stack repeats the end-on view at positions 1 and 20. It has ten reverse-order pairs with NCC ≥ 0.995, and the symmetry-aware stack has one pair at that threshold. The D39 asymmetric unit spans only 9.23° in azimuth over one hemisphere. This run naturally spans end-on to side-on, with the closest directions 4.45° apart under D39. The symmetry-aware panel is displayed in polar-angle order with the original stack indices.
 
 ![Native and symmetry-aware stacks of 20 D39 vault templates](examples/vault-d39.png)
 
