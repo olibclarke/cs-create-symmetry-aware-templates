@@ -247,7 +247,9 @@ def parse_args(argv=None):
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Publish into CryoSPARC\n"
-            "  python %(prog)s P1 W1 J12:volume\n\n"
+            "  python %(prog)s P1 W1 j42\n"
+            "  A numbered chooser opens if the job has several compatible volumes.\n"
+            "  Use J42:volume to select a specific output directly.\n\n"
             "Write a local stack\n"
             "  python %(prog)s --map map.mrc --output templates.mrcs --symmetry C4\n\n"
             "Install numpy, scipy, and mrcfile. For CryoSPARC jobs, also install\n"
@@ -257,7 +259,7 @@ def parse_args(argv=None):
     )
     parser.add_argument("project", nargs="?", help="CryoSPARC project, e.g. P1")
     parser.add_argument("workspace", nargs="?", help="Destination workspace, e.g. W1")
-    parser.add_argument("source", nargs="?", help="Reference volume job or JOB:OUTPUT, e.g. J12:volume")
+    parser.add_argument("source", nargs="?", help="Reference volume job ID, e.g. j42")
     parser.add_argument("--map", type=Path, help="Input map for local mode")
     parser.add_argument("--output", type=Path, help="New .mrcs stack for local mode")
     parser.add_argument("--symmetry", type=lambda value: value.strip().upper(),
@@ -446,11 +448,15 @@ def select_map(job, requested_group):
     options = list(candidates)
     references = ", ".join(f"{job.uid}:{name}" for name in options)
     if not sys.stdin.isatty():
-        raise ValueError(f"Choose a map output explicitly: {references}")
-    print(f"Choose the map from {job.uid}:")
+        raise ValueError(f"{job.uid} has multiple compatible volumes. Select one with JOB:OUTPUT ({references}).")
+    print(f"Choose a map from {job.uid}.")
     for index, name in enumerate(options, 1):
-        print(f"  {index}. {name}")
-    answer = input("Number or output name: ").strip()
+        filename = PurePosixPath(candidates[name].path).name
+        print(f"  {index}. {name} ({filename})")
+    try:
+        answer = input("Number or output name: ").strip()
+    except EOFError:
+        raise ValueError(f"No map was selected from {job.uid}.") from None
     if answer.isdigit() and 1 <= int(answer) <= len(options):
         answer = options[int(answer) - 1]
     if answer not in candidates:

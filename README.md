@@ -8,9 +8,11 @@ Use Python 3.10 or newer. Install the CryoSPARC Tools version that matches your 
 
 ```bash
 python -m pip install 'cryosparc-tools~=5.1.0' numpy scipy mrcfile matplotlib
-python create_symmetry_aware_templates.py P1 W1 J42:volume \
+python create_symmetry_aware_templates.py P1 W1 j42 \
   --num-templates 24 --output-size 256
 ```
+
+A single compatible volume is selected automatically. If the job has several, the terminal prompts you to choose by number or output name. Use `J42:volume` to select the `volume` output directly in an automated run.
 
 The script reads the point group from supported refinement and reconstruction jobs. Pass `--symmetry C4` to override it or supply missing metadata. The map must be centered with its symmetry axes in the CryoSPARC convention. `--dry-run` reports the selected group and view count.
 
